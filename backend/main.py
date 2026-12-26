@@ -1,4 +1,4 @@
-import os, io, base64, hashlib, hmac
+import os, io, base64, hashlib, hmac, logging, threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -6,11 +6,15 @@ import jwt
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import create_engine, String, Integer, Float, DateTime, ForeignKey, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 from PIL import Image, UnidentifiedImageError
 from transformers import pipeline
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger('kisan-saathi')
 
 APP_SECRET = os.getenv("APP_SECRET", "change-this-secret-before-deploying")
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./kisan_sathi.db")
@@ -111,13 +115,32 @@ def me(user: User = Depends(current_user)):
     return {"id": user.id, "name": user.name, "email": user.email}
 
 CLASSIFIER = None
+MODEL_LOCK = threading.Lock()
+INFERENCE_LOCK = threading.Lock()
 
 def get_classifier():
     global CLASSIFIER
     if CLASSIFIER is None:
-        model = os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision")
-        CLASSIFIER = pipeline("image-classification", model=model, device=-1)
+        with MODEL_LOCK:
+            if CLASSIFIER is None:
+                import torch
+                torch.set_num_threads(1)
+                model = os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision")
+                logger.info("Loading crop disease model: %s", model)
+                CLASSIFIER = pipeline(
+                    "image-classification",
+                    model=model,
+                    device=-1,
+                    model_kwargs={"low_cpu_mem_usage": True}
+                )
+                logger.info("Crop disease model loaded successfully")
     return CLASSIFIER
+
+def run_prediction(picture):
+    # Keep only one inference running at a time on the small free instance.
+    with INFERENCE_LOCK:
+        classifier = get_classifier()
+        return classifier(picture, top_k=5)
 
 @app.post("/api/diagnose")
 async def diagnose(image: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(db_session)):
@@ -128,12 +151,15 @@ async def diagnose(image: UploadFile = File(...), user: User = Depends(current_u
     try:
         picture = Image.open(io.BytesIO(raw)).convert("RGB")
         if picture.width < 80 or picture.height < 80: raise ValueError("छोटी फोटो")
+        # Limit oversized phone photos before sending them to the vision model.
+        picture.thumbnail((1024, 1024))
     except (UnidentifiedImageError, ValueError):
         raise HTTPException(400, "फोटो पढ़ी नहीं जा सकी। साफ पत्ती की फोटो लें।")
     try:
-        predictions = get_classifier()(picture, top_k=5)
-    except Exception:
-        raise HTTPException(502, "AI मॉडल से जवाब नहीं मिला। सर्वर की मेमोरी और मॉडल डाउनलोड की उपलब्धता जाँचें।")
+        predictions = await run_in_threadpool(run_prediction, picture)
+    except Exception as exc:
+        logger.exception("Crop diagnosis failed")
+        raise HTTPException(502, "AI जाँच पूरी नहीं हो सकी। सर्वर पर मॉडल डाउनलोड, RAM या मॉडल लोड की समस्या है। कुछ देर बाद दोबारा कोशिश करें।")
     if not predictions: raise HTTPException(502, "AI मॉडल ने कोई नतीजा नहीं दिया।")
     best = predictions[0]
     label = str(best["label"]).replace("___", " — ").replace("_", " ")
