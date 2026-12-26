@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: kisan-saathi
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: APP_SECRET
+        generateValue: true
+      - key: HF_MODEL_ID
+        value: Armaan457/AgriVerse-Vision
+      - key: HF_TOKEN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
