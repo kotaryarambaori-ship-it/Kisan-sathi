@@ -10,7 +10,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import create_engine, String, Integer, Float, DateTime, ForeignKey, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 from PIL import Image, UnidentifiedImageError
-from huggingface_hub import InferenceClient
+from transformers import pipeline
 
 APP_SECRET = os.getenv("APP_SECRET", "change-this-secret-before-deploying")
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./kisan_sathi.db")
@@ -110,12 +110,14 @@ def login(body: LoginBody, db: Session = Depends(db_session)):
 def me(user: User = Depends(current_user)):
     return {"id": user.id, "name": user.name, "email": user.email}
 
+CLASSIFIER = None
+
 def get_classifier():
-    token = os.getenv("HF_TOKEN")
-    if not token:
-        raise HTTPException(503, "AI सेवा चालू करने के लिए Render में HF_TOKEN जोड़ें।")
-    model = os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision")
-    return InferenceClient(model=model, token=token, timeout=90)
+    global CLASSIFIER
+    if CLASSIFIER is None:
+        model = os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision")
+        CLASSIFIER = pipeline("image-classification", model=model, device=-1)
+    return CLASSIFIER
 
 @app.post("/api/diagnose")
 async def diagnose(image: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(db_session)):
@@ -129,13 +131,13 @@ async def diagnose(image: UploadFile = File(...), user: User = Depends(current_u
     except (UnidentifiedImageError, ValueError):
         raise HTTPException(400, "फोटो पढ़ी नहीं जा सकी। साफ पत्ती की फोटो लें।")
     try:
-        predictions = get_classifier().image_classification(raw, top_k=5)
+        predictions = get_classifier()(picture, top_k=5)
     except Exception:
-        raise HTTPException(502, "AI मॉडल से जवाब नहीं मिला। HF_TOKEN और Hugging Face मॉडल की उपलब्धता जाँचें।")
+        raise HTTPException(502, "AI मॉडल से जवाब नहीं मिला। सर्वर की मेमोरी और मॉडल डाउनलोड की उपलब्धता जाँचें।")
     if not predictions: raise HTTPException(502, "AI मॉडल ने कोई नतीजा नहीं दिया।")
     best = predictions[0]
-    label = str(best.label).replace("___", " — ").replace("_", " ")
-    confidence = float(best.score)
+    label = str(best["label"]).replace("___", " — ").replace("_", " ")
+    confidence = float(best["score"])
     if confidence < 0.55:
         advice = "AI का भरोसा कम है। दूसरी साफ फोटो लें और नजदीकी कृषि विशेषज्ञ से पुष्टि करें।"
         status = "uncertain"
@@ -147,7 +149,7 @@ async def diagnose(image: UploadFile = File(...), user: User = Depends(current_u
         status = "review"
     record = Diagnosis(user_id=user.id, label=label, confidence=confidence, advice=advice)
     db.add(record); db.commit(); db.refresh(record)
-    return {"id": record.id, "label": label, "confidence": round(confidence * 100, 1), "status": status, "advice": advice, "top_predictions": [{"label": p.label, "confidence": round(float(p.score) * 100, 1)} for p in predictions[:5]], "note": "यह मॉडल अनुमान है; खेत में परिणाम अलग हो सकते हैं।"}
+    return {"id": record.id, "label": label, "confidence": round(confidence * 100, 1), "status": status, "advice": advice, "top_predictions": [{"label": p["label"], "confidence": round(float(p["score"]) * 100, 1)} for p in predictions[:5]], "note": "यह मॉडल अनुमान है; खेत में परिणाम अलग हो सकते हैं।"}
 
 @app.get("/api/history")
 def history(user: User = Depends(current_user), db: Session = Depends(db_session)):
