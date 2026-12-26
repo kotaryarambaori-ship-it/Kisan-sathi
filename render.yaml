@@ -13,7 +13,5 @@ services:
         generateValue: true
       - key: HF_MODEL_ID
         value: Armaan457/AgriVerse-Vision
-      - key: HF_TOKEN
-        sync: false
       - key: DATABASE_URL
         sync: false
