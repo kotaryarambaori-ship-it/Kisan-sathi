@@ -87,7 +87,7 @@ class LoginBody(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "Kisan Saathi API", "ai_model": os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision"), "ai_ready": True, "ai_mode": "local_transformers", "model_loaded": CLASSIFIER is not None}
+    return {"status": "ok", "service": "Kisan Saathi API", "ai_model": os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision"), "ai_ready": CLASSIFIER is not None, "ai_mode": "local_transformers", "model_loaded": CLASSIFIER is not None}
 
 @app.post("/api/register")
 def register(body: RegisterBody, db: Session = Depends(db_session)):
@@ -139,18 +139,23 @@ async def diagnose(image: UploadFile = File(...), user: User = Depends(current_u
     best = predictions[0]
     label = str(best["label"]).replace("___", " — ").replace("_", " ")
     confidence = float(best["score"])
-    if confidence < 0.55:
-        advice = "AI का भरोसा कम है। दूसरी साफ फोटो लें और नजदीकी कृषि विशेषज्ञ से पुष्टि करें।"
+    second_score = float(predictions[1]["score"]) if len(predictions) > 1 else 0.0
+    uncertain = confidence < 0.80 or (confidence - second_score) < 0.15
+    if uncertain:
+        advice = "फोटो से बीमारी की भरोसेमंद पहचान नहीं हो पाई। कृपया पत्ती के आगे-पीछे की साफ, रोशनी वाली फोटो लें। अभी दवा न डालें; जरूरत हो तो कृषि विशेषज्ञ से जाँच कराएँ।"
         status = "uncertain"
+        display_label = "पक्की पहचान नहीं हो पाई"
     elif "healthy" in label.lower():
-        advice = "मॉडल के अनुसार पत्ती स्वस्थ दिख रही है। नियमित निगरानी रखें और खेत की अन्य पत्तियों को भी देखें।"
+        advice = "AI मॉडल को पत्ती स्वस्थ होने का संकेत मिला है, लेकिन इससे पूरे पौधे के स्वस्थ होने की पुष्टि नहीं होती। खेत की अन्य पत्तियाँ भी देखें।"
         status = "healthy"
+        display_label = label
     else:
-        advice = "यह AI का शुरुआती अनुमान है, पक्की बीमारी की पुष्टि नहीं। प्रभावित पौधे को देखें, साफ फोटो लें और कृषि विज्ञान केंद्र/कृषि अधिकारी से सलाह लेकर ही उपचार करें।"
+        advice = "AI को इस बीमारी का संकेत मिला है, यह अंतिम निदान नहीं है। दवा या छिड़काव करने से पहले कृषि विज्ञान केंद्र/कृषि अधिकारी से पुष्टि करें।"
         status = "review"
-    record = Diagnosis(user_id=user.id, label=label, confidence=confidence, advice=advice)
+        display_label = label
+    record = Diagnosis(user_id=user.id, label=display_label, confidence=confidence, advice=advice)
     db.add(record); db.commit(); db.refresh(record)
-    return {"id": record.id, "label": label, "confidence": round(confidence * 100, 1), "status": status, "advice": advice, "top_predictions": [{"label": p["label"], "confidence": round(float(p["score"]) * 100, 1)} for p in predictions[:5]], "note": "यह मॉडल अनुमान है; खेत में परिणाम अलग हो सकते हैं।"}
+    return {"id": record.id, "label": display_label, "model_score": round(confidence * 100, 1), "confidence": round(confidence * 100, 1), "status": status, "advice": advice, "top_predictions": [{"label": p["label"], "confidence": round(float(p["score"]) * 100, 1)} for p in predictions[:5]], "note": "AI स्कोर सही होने की गारंटी नहीं है। मॉडल से बाहर की फसल/बीमारी में गलत पहचान संभव है। उपचार से पहले विशेषज्ञ से पुष्टि करें।"}
 
 @app.get("/api/history")
 def history(user: User = Depends(current_user), db: Session = Depends(db_session)):
@@ -175,7 +180,7 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
         raise HTTPException(400, "फसल/वस्तु का नाम कम से कम 2 अक्षर और अधिकतम 80 अक्षर लिखें।")
     api_key = os.getenv("DATA_GOV_IN_API_KEY", "").strip()
     if not api_key:
-        raise HTTPException(503, "सरकारी मंडी डेटा की API key अभी सर्वर में सेट नहीं है। Render में DATA_GOV_IN_API_KEY जोड़ना होगा।")
+        return {"count": 0, "records": [], "source": "AGMARKNET / भारत सरकार", "source_url": "https://agmarknet.gov.in/", "dataset_url": "https://data.gov.in/resource/current-daily-price-various-commodities-various-markets-mandi", "unit": "INR per quintal", "message": "बिना API key के इस वेबसाइट में सरकारी रिकॉर्ड सीधे खोजना उपलब्ध नहीं है। सही भाव के लिए आधिकारिक AGMARKNET पोर्टल खोलें; यहाँ कोई अनुमानित भाव नहीं दिखाया जाएगा।"}
     params = {"api-key": api_key, "format": "json", "limit": "100", "offset": "0", "filters[commodity]": commodity}
     if state and state.strip(): params["filters[state]"] = state.strip()
     if district and district.strip(): params["filters[district]"] = district.strip()
