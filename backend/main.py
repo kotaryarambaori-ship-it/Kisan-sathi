@@ -10,6 +10,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import create_engine, String, Integer, Float, DateTime, ForeignKey, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
 from PIL import Image, UnidentifiedImageError
+import httpx
 from transformers import pipeline
 
 APP_SECRET = os.getenv("APP_SECRET", "change-this-secret-before-deploying")
@@ -162,5 +163,39 @@ def delete_history(record_id: int, user: User = Depends(current_user), db: Sessi
     if not row: raise HTTPException(404, "रिकॉर्ड नहीं मिला।")
     db.delete(row); db.commit()
     return {"ok": True}
+
+
+AGMARKNET_RESOURCE = "https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070"
+
+@app.get("/api/mandi")
+async def mandi_prices(commodity: str, state: Optional[str] = None, district: Optional[str] = None):
+    """Search official daily wholesale mandi prices. API key stays on the server."""
+    commodity = commodity.strip()
+    if len(commodity) < 2 or len(commodity) > 80:
+        raise HTTPException(400, "फसल/वस्तु का नाम कम से कम 2 अक्षर और अधिकतम 80 अक्षर लिखें।")
+    api_key = os.getenv("DATA_GOV_IN_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(503, "सरकारी मंडी डेटा की API key अभी सर्वर में सेट नहीं है। Render में DATA_GOV_IN_API_KEY जोड़ना होगा।")
+    params = {"api-key": api_key, "format": "json", "limit": "100", "offset": "0", "filters[commodity]": commodity}
+    if state and state.strip(): params["filters[state]"] = state.strip()
+    if district and district.strip(): params["filters[district]"] = district.strip()
+    try:
+        async with httpx.AsyncClient(timeout=25) as client:
+            response = await client.get(AGMARKNET_RESOURCE, params=params)
+        response.raise_for_status()
+        payload = response.json()
+    except httpx.TimeoutException:
+        raise HTTPException(504, "सरकारी मंडी डेटा से जवाब आने में देर हो रही है। थोड़ी देर बाद फिर कोशिश करें।")
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "सरकारी मंडी डेटा अभी उपलब्ध नहीं है। बाद में फिर कोशिश करें।")
+    records = payload.get("records", []) if isinstance(payload, dict) else []
+    wanted = commodity.casefold()
+    rows = []
+    for row in records:
+        name = str(row.get("commodity", "")).strip()
+        if wanted not in name.casefold() and name.casefold() not in wanted:
+            continue
+        rows.append({key: str(row.get(key, "") or "") for key in ("state", "district", "market", "commodity", "variety", "min_price", "max_price", "modal_price", "arrival_date")})
+    return {"count": len(rows), "data_date": max((r["arrival_date"] for r in rows), default=""), "records": rows, "source": "AGMARKNET / data.gov.in", "unit": "INR per quintal"}
 
 app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
