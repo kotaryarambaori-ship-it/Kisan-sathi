@@ -1,0 +1,162 @@
+import os, io, base64, hashlib, hmac
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+import jwt
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Header
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, EmailStr
+from sqlalchemy import create_engine, String, Integer, Float, DateTime, ForeignKey, Text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker, Session
+from PIL import Image, UnidentifiedImageError
+from huggingface_hub import InferenceClient
+
+APP_SECRET = os.getenv("APP_SECRET", "change-this-secret-before-deploying")
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./kisan_sathi.db")
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
+engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}, pool_pre_ping=True)
+SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+class Base(DeclarativeBase): pass
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+class Diagnosis(Base):
+    __tablename__ = "diagnoses"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    label: Mapped[str] = mapped_column(String(255))
+    confidence: Mapped[float] = mapped_column(Float)
+    advice: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+Base.metadata.create_all(engine)
+app = FastAPI(title="Kisan Saathi API", version="1.0.0")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=False, allow_methods=["*"], allow_headers=["*"])
+
+def db_session():
+    db = SessionLocal()
+    try: yield db
+    finally: db.close()
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 210000)
+    return base64.b64encode(salt + digest).decode()
+
+def verify_password(password: str, saved: str) -> bool:
+    try:
+        raw = base64.b64decode(saved)
+        expected = hashlib.pbkdf2_hmac("sha256", password.encode(), raw[:16], 210000)
+        return hmac.compare_digest(expected, raw[16:])
+    except Exception: return False
+
+def make_token(user: User) -> str:
+    return jwt.encode({"sub": str(user.id), "exp": datetime.now(timezone.utc) + timedelta(days=7)}, APP_SECRET, algorithm="HS256")
+
+def current_user(authorization: Optional[str] = Header(default=None), db: Session = Depends(db_session)) -> User:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "कृपया पहले लॉगिन करें।")
+    try:
+        payload = jwt.decode(authorization[7:], APP_SECRET, algorithms=["HS256"])
+        user = db.get(User, int(payload["sub"]))
+    except Exception:
+        raise HTTPException(401, "लॉगिन समाप्त हो गया है। दोबारा लॉगिन करें।")
+    if not user: raise HTTPException(401, "खाता नहीं मिला।")
+    return user
+
+class RegisterBody(BaseModel):
+    name: str
+    email: EmailStr
+    password: str
+
+class LoginBody(BaseModel):
+    email: EmailStr
+    password: str
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "service": "Kisan Saathi API", "ai_model": os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision"), "ai_ready": bool(os.getenv("HF_TOKEN"))}
+
+@app.post("/api/register")
+def register(body: RegisterBody, db: Session = Depends(db_session)):
+    if len(body.name.strip()) < 2 or len(body.password) < 8:
+        raise HTTPException(400, "नाम लिखें और कम से कम 8 अक्षर का पासवर्ड रखें।")
+    email = body.email.lower().strip()
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(409, "इस ईमेल से खाता पहले से मौजूद है।")
+    user = User(name=body.name.strip(), email=email, password_hash=hash_password(body.password))
+    db.add(user); db.commit(); db.refresh(user)
+    return {"token": make_token(user), "user": {"id": user.id, "name": user.name, "email": user.email}}
+
+@app.post("/api/login")
+def login(body: LoginBody, db: Session = Depends(db_session)):
+    user = db.query(User).filter(User.email == body.email.lower().strip()).first()
+    if not user or not verify_password(body.password, user.password_hash):
+        raise HTTPException(401, "ईमेल या पासवर्ड सही नहीं है।")
+    return {"token": make_token(user), "user": {"id": user.id, "name": user.name, "email": user.email}}
+
+@app.get("/api/me")
+def me(user: User = Depends(current_user)):
+    return {"id": user.id, "name": user.name, "email": user.email}
+
+def get_classifier():
+    token = os.getenv("HF_TOKEN")
+    if not token:
+        raise HTTPException(503, "AI सेवा चालू करने के लिए Render में HF_TOKEN जोड़ें।")
+    model = os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision")
+    return InferenceClient(model=model, token=token, timeout=90)
+
+@app.post("/api/diagnose")
+async def diagnose(image: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(db_session)):
+    if image.content_type not in ("image/jpeg", "image/png", "image/webp"):
+        raise HTTPException(415, "कृपया JPG, PNG या WEBP पत्ती की फोटो अपलोड करें।")
+    raw = await image.read()
+    if len(raw) > 8 * 1024 * 1024: raise HTTPException(413, "फोटो 8 MB से छोटी रखें।")
+    try:
+        picture = Image.open(io.BytesIO(raw)).convert("RGB")
+        if picture.width < 80 or picture.height < 80: raise ValueError("छोटी फोटो")
+    except (UnidentifiedImageError, ValueError):
+        raise HTTPException(400, "फोटो पढ़ी नहीं जा सकी। साफ पत्ती की फोटो लें।")
+    try:
+        predictions = get_classifier().image_classification(raw, top_k=5)
+    except Exception:
+        raise HTTPException(502, "AI मॉडल से जवाब नहीं मिला। HF_TOKEN और Hugging Face मॉडल की उपलब्धता जाँचें।")
+    if not predictions: raise HTTPException(502, "AI मॉडल ने कोई नतीजा नहीं दिया।")
+    best = predictions[0]
+    label = str(best.label).replace("___", " — ").replace("_", " ")
+    confidence = float(best.score)
+    if confidence < 0.55:
+        advice = "AI का भरोसा कम है। दूसरी साफ फोटो लें और नजदीकी कृषि विशेषज्ञ से पुष्टि करें।"
+        status = "uncertain"
+    elif "healthy" in label.lower():
+        advice = "मॉडल के अनुसार पत्ती स्वस्थ दिख रही है। नियमित निगरानी रखें और खेत की अन्य पत्तियों को भी देखें।"
+        status = "healthy"
+    else:
+        advice = "यह AI का शुरुआती अनुमान है, पक्की बीमारी की पुष्टि नहीं। प्रभावित पौधे को देखें, साफ फोटो लें और कृषि विज्ञान केंद्र/कृषि अधिकारी से सलाह लेकर ही उपचार करें।"
+        status = "review"
+    record = Diagnosis(user_id=user.id, label=label, confidence=confidence, advice=advice)
+    db.add(record); db.commit(); db.refresh(record)
+    return {"id": record.id, "label": label, "confidence": round(confidence * 100, 1), "status": status, "advice": advice, "top_predictions": [{"label": p.label, "confidence": round(float(p.score) * 100, 1)} for p in predictions[:5]], "note": "यह मॉडल अनुमान है; खेत में परिणाम अलग हो सकते हैं।"}
+
+@app.get("/api/history")
+def history(user: User = Depends(current_user), db: Session = Depends(db_session)):
+    rows = db.query(Diagnosis).filter(Diagnosis.user_id == user.id).order_by(Diagnosis.created_at.desc()).limit(30).all()
+    return [{"id": r.id, "label": r.label, "confidence": round(r.confidence * 100, 1), "advice": r.advice, "created_at": r.created_at.isoformat()} for r in rows]
+
+@app.delete("/api/history/{record_id}")
+def delete_history(record_id: int, user: User = Depends(current_user), db: Session = Depends(db_session)):
+    row = db.query(Diagnosis).filter(Diagnosis.id == record_id, Diagnosis.user_id == user.id).first()
+    if not row: raise HTTPException(404, "रिकॉर्ड नहीं मिला।")
+    db.delete(row); db.commit()
+    return {"ok": True}
+
+app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
