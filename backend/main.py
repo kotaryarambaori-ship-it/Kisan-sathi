@@ -86,7 +86,7 @@ class LoginBody(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "Kisan Saathi API", "ai_model": os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision"), "ai_ready": bool(os.getenv("HF_TOKEN"))}
+    return {"status": "ok", "service": "Kisan Saathi API", "ai_model": os.getenv("HF_MODEL_ID", "Armaan457/AgriVerse-Vision"), "ai_ready": True, "ai_mode": "local_transformers", "model_loaded": CLASSIFIER is not None}
 
 @app.post("/api/register")
 def register(body: RegisterBody, db: Session = Depends(db_session)):
