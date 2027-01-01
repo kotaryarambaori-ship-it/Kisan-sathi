@@ -16,7 +16,7 @@ async function loadReports(){const box=$('reports');box.textContent='लोड �
 
 function priceValue(row,...keys){for(const k of keys){if(row[k]!==undefined&&row[k]!==null&&row[k]!=="")return row[k]}return "—"}
 $('mandiSearch').onclick=async()=>{
- const commodity=$('commodity').value.trim(),state=$('mandiState').value.trim(),district=$('mandiDistrict').value.trim();
+ const typedCommodity=$('commodity').value.trim();const aliases={'गेहूँ':'Wheat','गेंहू':'Wheat','धान':'Paddy(Dhan)(Common)','चावल':'Rice','मक्का':'Maize','मकई':'Maize','बाजरा':'Bajra','ज्वार':'Jowar','चना':'Gram','सरसों':'Mustard','प्याज':'Onion','आलू':'Potato','टमाटर':'Tomato','लहसुन':'Garlic','सोयाबीन':'Soyabean','कपास':'Cotton','मूंगफली':'Groundnut','अरहर':'Tur/Arhar','तुअर':'Tur/Arhar'};const commodity=aliases[typedCommodity]||typedCommodity;const state=$('mandiState').value.trim(),district=$('mandiDistrict').value.trim();
  if(!commodity){$('mandiMsg').textContent='पहले फसल का नाम लिखें।';$('mandiResults').innerHTML='';return}
  $('mandiSearch').disabled=true;$('mandiMsg').textContent='सरकारी Agmarknet डेटा खोजा जा रहा है…';$('mandiResults').innerHTML='';
  const qs=new URLSearchParams({commodity,limit:'1000'});if(state)qs.set('state',state);if(district)qs.set('district',district);
