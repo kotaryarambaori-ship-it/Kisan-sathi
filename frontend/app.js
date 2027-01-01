@@ -21,9 +21,12 @@ $('mandiSearch').onclick=async()=>{
  $('mandiSearch').disabled=true;$('mandiMsg').textContent='सरकारी Agmarknet डेटा खोजा जा रहा है…';$('mandiResults').innerHTML='';
  const qs=new URLSearchParams({commodity,limit:'1000'});if(state)qs.set('state',state);if(district)qs.set('district',district);
  try{
-  const d=await api('/api/mandi?'+qs.toString());const rows=Array.isArray(d.data)?d.data:(Array.isArray(d)?d:[]);
-  if(!rows.length){$('mandiMsg').textContent='इस फसल के लिए चुने गए फ़िल्टर में नवीनतम दिन की मंडी रिपोर्ट नहीं मिली।';$('mandiResults').innerHTML='<p class="warning">कोई भाव उपलब्ध नहीं है। राज्य/जिला बदलकर खोजें।</p>';return}
-  $('mandiMsg').textContent=rows.length+' मंडी रिकॉर्ड मिले।';
+  let d=await api('/api/mandi?'+qs.toString());let rows=Array.isArray(d.data)?d.data:(Array.isArray(d)?d:[]);let filterFallback=false;
+  // Hindi state/district spellings may not match Agmarknet's English master names.
+  // If a filtered search is empty, retry the same commodity across India instead of showing a false no-data result.
+  if(!rows.length&&(state||district)){const allIndiaQs=new URLSearchParams({commodity,limit:'1000'});d=await api('/api/mandi?'+allIndiaQs.toString());rows=Array.isArray(d.data)?d.data:(Array.isArray(d)?d:[]);filterFallback=rows.length>0}
+  if(!rows.length){$('mandiMsg').textContent='इस फसल की नवीनतम उपलब्ध मंडी रिपोर्ट नहीं मिली।';$('mandiResults').innerHTML='<p class="warning">API में इस फसल का रिकॉर्ड नहीं मिला। कोई अनुमानित भाव नहीं दिखाया गया है। फसल का नाम जाँचें या बाद में फिर कोशिश करें।</p>';return}
+  $('mandiMsg').textContent=rows.length+' मंडी रिकॉर्ड मिले।'+(filterFallback?' (राज्य/जिला फ़िल्टर में रिपोर्ट नहीं मिली, इसलिए पूरे भारत के भाव दिखाए गए हैं।)':'');
   const cell=v=>esc(String(v??'—'));
   $('mandiResults').innerHTML='<div class="mandi-table-wrap"><table class="mandi-table"><thead><tr><th>राज्य / जिला</th><th>मंडी</th><th>फसल / किस्म</th><th>तारीख</th><th>न्यूनतम ₹/क्विंटल</th><th>अधिकतम ₹/क्विंटल</th><th>मॉडल ₹/क्विंटल</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+cell(priceValue(r,'state'))+'<small>'+cell(priceValue(r,'district'))+'</small></td><td>'+cell(priceValue(r,'market'))+'</td><td>'+cell(priceValue(r,'commodity'))+'<small>'+cell(priceValue(r,'variety'))+'</small></td><td>'+cell(priceValue(r,'arrival_date','date'))+'</td><td>₹'+cell(priceValue(r,'min_price','minPrice'))+'</td><td>₹'+cell(priceValue(r,'max_price','maxPrice'))+'</td><td><b>₹'+cell(priceValue(r,'modal_price','modalPrice'))+'</b></td></tr>').join('')+'</tbody></table></div><small class="mandi-unit">स्रोत: Agmarknet / data.gov.in के माध्यम से India API। ये रिपोर्टेड थोक भाव हैं, खुदरा भाव नहीं।</small>';
  }catch(e){$('mandiMsg').textContent=e.message;$('mandiResults').innerHTML='<p class="warning">अभी असली मंडी डेटा नहीं मिल पाया। कोई अनुमानित कीमत नहीं दिखाई गई है। थोड़ी देर बाद फिर कोशिश करें।</p>'}
