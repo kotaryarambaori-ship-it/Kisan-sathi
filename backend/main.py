@@ -198,25 +198,77 @@ def delete_history(record_id: int, user: User = Depends(current_user), db: Sessi
 
 @app.get("/api/mandi")
 async def mandi_prices(commodity: str, state: Optional[str] = None, district: Optional[str] = None, market: Optional[str] = None, date: Optional[str] = None, limit: int = 1000):
-    """Proxy live Agmarknet mandi prices; optional API credentials stay server-side."""
-    commodity = commodity.strip()
-    if not commodity:
+    """Hindi-friendly Agmarknet proxy. Never invent prices; retry known legacy district names."""
+    def clean(value):
+        return (value or "").replace("\u200b", "").replace("\ufeff", "").strip()
+
+    raw_commodity = clean(commodity)
+    if not raw_commodity:
         raise HTTPException(400, "फसल का नाम लिखें।")
-    if len(commodity) > 100 or any(len(v or "") > 100 for v in (state, district, market)):
+    if len(raw_commodity) > 100 or any(len(clean(v)) > 100 for v in (state, district, market)):
         raise HTTPException(400, "खोज का नाम बहुत लंबा है।")
     if date:
         try: datetime.strptime(date, "%Y-%m-%d")
         except ValueError: raise HTTPException(400, "तारीख YYYY-MM-DD प्रारूप में लिखें।")
-    params = {"commodity": commodity, "limit": max(1, min(limit, 1000))}
-    for key, value in (("state", state), ("district", district), ("market", market), ("date", date)):
-        if value and value.strip(): params[key] = value.strip()
-    url = "https://api.dharun.dev/v1/mandi?" + urllib.parse.urlencode(params)
+
+    commodity_aliases = {
+        "धान": "Paddy(Dhan)(Common)", "dhan": "Paddy(Dhan)(Common)",
+        "धान सामान्य": "Paddy(Dhan)(Common)", "धान (सामान्य)": "Paddy(Dhan)(Common)",
+        "धान कॉमन": "Paddy(Dhan)(Common)", "paddy": "Paddy(Dhan)(Common)",
+        "गेहूं": "Wheat", "गेहूँ": "Wheat", "गेंहू": "Wheat",
+        "चावल": "Rice", "आलू": "Potato", "प्याज": "Onion",
+        "टमाटर": "Tomato", "मक्का": "Maize", "मकई": "Maize",
+        "चना": "Gram", "सरसों": "Mustard", "सोयाबीन": "Soyabean",
+        "कपास": "Cotton", "लहसुन": "Garlic", "बाजरा": "Bajra",
+        "ज्वार": "Jowar", "अरहर": "Tur/Arhar", "तुअर": "Tur/Arhar"
+    }
+    commodity = commodity_aliases.get(raw_commodity.casefold(), raw_commodity)
+    state_value = clean(state)
+    district_value = clean(district)
+    state_aliases = {"उत्तर प्रदेश": "Uttar Pradesh", "up": "Uttar Pradesh", "यूपी": "Uttar Pradesh"}
+    state_value = state_aliases.get(state_value.casefold(), state_value)
+    district_aliases = {
+        "प्रयागराज": "Prayagraj", "इलाहाबाद": "Allahabad",
+        "prayagraj": "Prayagraj", "allahabad": "Allahabad"
+    }
+    district_value = district_aliases.get(district_value.casefold(), district_value)
+
+    base = {"commodity": commodity, "limit": max(1, min(limit, 1000))}
+    if date: base["date"] = clean(date)
+    if market and clean(market): base["market"] = clean(market)
+
+    # Agmarknet records may still carry the former district name Allahabad.
+    # If district-specific records are absent, retry the selected state before India-wide results.
+    attempts = []
+    if district_value:
+        for district_name in ([district_value, "Allahabad"] if district_value == "Prayagraj" else [district_value]):
+            p = dict(base, state=state_value, district=district_name) if state_value else dict(base, district=district_name)
+            attempts.append((p, "district"))
+    if state_value:
+        attempts.append((dict(base, state=state_value), "state"))
+    attempts.append((dict(base), "india"))
+
     headers = {"Accept": "application/json", "User-Agent": "Kisan-Saathi/1.0"}
-    request = urllib.request.Request(url, headers=headers)
-    try:
-        def fetch():
+    def fetch():
+        last_payload = None
+        for params, scope in attempts:
+            url = "https://api.dharun.dev/v1/mandi?" + urllib.parse.urlencode(params)
+            request = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(request, timeout=20) as response:
-                return json.loads(response.read().decode("utf-8"))
+                payload = json.loads(response.read().decode("utf-8"))
+            rows = payload.get("data", []) if isinstance(payload, dict) else payload if isinstance(payload, list) else []
+            logger.info("Mandi lookup commodity=%s scope=%s rows=%s", commodity, scope, len(rows))
+            last_payload = payload
+            if rows:
+                if isinstance(payload, dict):
+                    payload["search_scope"] = scope
+                    payload["search_note"] = ("जिले की रिपोर्ट मिली।" if scope == "district" else
+                                              "जिले में रिपोर्ट नहीं मिली; उत्तर प्रदेश की उपलब्ध मंडियाँ दिखाई गई हैं।" if scope == "state" else
+                                              "चुने हुए जिले/राज्य में रिपोर्ट नहीं मिली; पूरे भारत की उपलब्ध मंडियाँ दिखाई गई हैं।")
+                return payload
+        return last_payload if last_payload is not None else {"data": [], "meta": {}}
+
+    try:
         return await run_in_threadpool(fetch)
     except urllib.error.HTTPError as exc:
         detail = "मंडी डेटा सेवा ने अनुरोध स्वीकार नहीं किया।"
