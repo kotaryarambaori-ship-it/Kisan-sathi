@@ -228,4 +228,5 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
         logger.exception("Mandi data provider unavailable")
         raise HTTPException(502, "अभी मंडी डेटा सेवा उपलब्ध नहीं है। थोड़ी देर बाद फिर कोशिश करें।")
-\napp.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
+
+app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
