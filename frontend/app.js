@@ -48,3 +48,28 @@ $('mandiSearch').onclick=async()=>{
  finally{$('mandiSearch').disabled=false}
 };
 $('commodity').addEventListener('keydown',e=>{if(e.key==='Enter')$('mandiSearch').click()});
+
+// Weather page: uses browser location and the free Open-Meteo forecast endpoint.
+$('loadWeather').onclick=()=>{
+ const msg=$('weatherMsg'),out=$('weatherResult');msg.textContent='आपकी लोकेशन और मौसम जानकारी प्राप्त की जा रही है…';out.innerHTML='';
+ if(!navigator.geolocation){msg.textContent='इस ब्राउज़र में लोकेशन उपलब्ध नहीं है।';return}
+ navigator.geolocation.getCurrentPosition(async pos=>{
+  try{
+   const {latitude,longitude}=pos.coords;
+   const url='https://api.open-meteo.com/v1/forecast?latitude='+latitude+'&longitude='+longitude+'&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto';
+   const res=await fetch(url);if(!res.ok)throw Error('मौसम सेवा से जवाब नहीं मिला');const d=await res.json();const c=d.current,labels={0:'साफ आसमान',1:'मुख्यतः साफ',2:'आंशिक बादल',3:'बादल',45:'कोहरा',48:'कोहरा',51:'हल्की बूंदाबांदी',53:'बूंदाबांदी',55:'तेज बूंदाबांदी',61:'हल्की बारिश',63:'बारिश',65:'तेज बारिश',71:'हल्की बर्फबारी',80:'बारिश की बौछार',81:'तेज बौछार',95:'गरज-चमक के साथ बारिश'};
+   out.innerHTML='<h2>'+esc(labels[c.weather_code]||'मौसम की स्थिति')+'</h2><p><b style="font-size:2rem">'+Math.round(c.temperature_2m)+'°C</b> · महसूस '+Math.round(c.apparent_temperature)+'°C</p><p>नमी: '+c.relative_humidity_2m+'% · हवा: '+c.wind_speed_10m+' km/h · बारिश: '+c.precipitation+' mm</p><h3>अगले 3 दिन</h3><div class="weather-days">'+d.daily.time.map((day,i)=>'<div class="panel"><b>'+new Date(day+'T00:00:00').toLocaleDateString('hi-IN',{weekday:'short',day:'numeric',month:'short'})+'</b><p>'+d.daily.temperature_2m_min[i]+'° से '+d.daily.temperature_2m_max[i]+'°C</p><small>बारिश की संभावना: '+d.daily.precipitation_probability_max[i]+'%</small></div>').join('')+'</div><small>स्रोत: Open-Meteo · मौसम पूर्वानुमान बदल सकता है।</small>';
+   msg.textContent='आपके फोन की लोकेशन के अनुसार मौसम मिला।';
+  }catch(e){msg.textContent=e.message}
+ },()=>{msg.textContent='लोकेशन की अनुमति नहीं मिली। फोन की Location चालू करके अनुमति दें।'},{enableHighAccuracy:false,timeout:15000});
+};
+const cropGuides={
+ 'गेहूँ':['बुवाई: सामान्यतः रबी मौसम, स्थानीय किस्म और जिले के अनुसार समय चुनें।','देखभाल: खेत में उचित नमी रखें, खरपतवार और पीले रतुआ जैसे रोगों की निगरानी करें।','सलाह: प्रमाणित बीज और मिट्टी जाँच के आधार पर खाद दें।'],
+ 'धान':['बुवाई/रोपाई: मानसून और स्थानीय सिंचाई सुविधा के अनुसार।','देखभाल: खेत में जरूरत के अनुसार पानी रखें और तना छेदक/झुलसा रोग की निगरानी करें।','सलाह: संतुलित खाद दें और पानी की बचत वाली विधियाँ अपनाएँ।'],
+ 'आलू':['बुवाई: आमतौर पर ठंडे मौसम में; क्षेत्र के अनुसार समय बदलता है।','देखभाल: जल निकासी अच्छी रखें और पछेती झुलसा रोग पर नजर रखें।','सलाह: स्वस्थ बीज आलू और मिट्टी चढ़ाने की सही विधि अपनाएँ।'],
+ 'टमाटर':['बुवाई: मौसम और क्षेत्र के अनुसार नर्सरी तैयार करें।','देखभाल: सहारा दें, जल निकासी रखें और पत्ती मोड़क/झुलसा रोग देखें।','सलाह: फल छेदक की निगरानी और संतुलित सिंचाई करें।'],
+ 'मक्का':['बुवाई: खरीफ, रबी या जायद मौसम स्थानीय क्षेत्र के अनुसार।','देखभाल: शुरुआती अवस्था में खरपतवार नियंत्रण और जल निकासी जरूरी है।','सलाह: फॉल आर्मीवर्म के लक्षण दिखें तो कृषि विशेषज्ञ से सलाह लें।'],
+ 'सरसों':['बुवाई: सामान्यतः रबी मौसम में स्थानीय अनुशंसा के अनुसार।','देखभाल: माहू कीट और सफेद रतुआ की निगरानी करें।','सलाह: समय पर सिंचाई और संतुलित पोषण रखें।']
+};
+function showCropInfo(){const q=$('cropSearch').value.trim().toLowerCase();const key=Object.keys(cropGuides).find(k=>k.toLowerCase()===q);$('cropInfo').innerHTML=key?'<h2>'+key+'</h2><ul>'+cropGuides[key].map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>':'<p>उपलब्ध गाइड: गेहूँ, धान, आलू, टमाटर, मक्का और सरसों। इनमें से किसी फसल का नाम लिखें।</p>'}
+$('cropSearch').addEventListener('input',showCropInfo);
