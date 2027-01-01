@@ -32,7 +32,8 @@ function priceValue(row,...keys){for(const k of keys){if(row[k]!==undefined&&row
   });
  }catch(e){$('mandiMsg').textContent='राज्य/जिला सूची लोड नहीं हुई। पेज रीफ्रेश करें।'}
 })();
-\n$('mandiSearch').onclick=async()=>{
+
+$('mandiSearch').onclick=async()=>{
  const typedCommodity=$('commodity').value.trim();const aliases={'गेहूँ':'Wheat','गेहू':'Wheat','गेंहू':'Wheat','गेहूं':'Wheat','gehu':'Wheat','gehun':'Wheat','धान':'Paddy(Dhan)(Common)','dhan':'Paddy(Dhan)(Common)','चावल':'Rice','chawal':'Rice','rice':'Rice','मक्का':'Maize','मकई':'Maize','makka':'Maize','बाजरा':'Bajra','bajra':'Bajra','ज्वार':'Jowar','jowar':'Jowar','चना':'Gram','chana':'Gram','सरसों':'Mustard','sarson':'Mustard','प्याज':'Onion','pyaj':'Onion','pyaaj':'Onion','आलू':'Potato','aloo':'Potato','टमाटर':'Tomato','tamatar':'Tomato','लहसुन':'Garlic','lahsun':'Garlic','सोयाबीन':'Soyabean','soyabean':'Soyabean','कपास':'Cotton','kapas':'Cotton','मूंगफली':'Groundnut','moongfali':'Groundnut','अरहर':'Tur/Arhar','arhar':'Tur/Arhar','तुअर':'Tur/Arhar'};const commodity=aliases[typedCommodity.toLowerCase()]||typedCommodity;const state=$('mandiState').value,district=$('mandiDistrict').value,selectedDate=$('mandiDate').value;
  if(!commodity){$('mandiMsg').textContent='पहले फसल का नाम लिखें।';$('mandiResults').innerHTML='';return}
  $('mandiSearch').disabled=true;$('mandiMsg').textContent='सरकारी Agmarknet डेटा खोजा जा रहा है…';$('mandiResults').innerHTML='';
