@@ -247,17 +247,14 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
     if market and clean(market):
         base["market"] = clean(market)
 
+    # Show district-wise records across the selected state. A district name is
+    # treated as a hint only: filtering to one district hides nearby districts
+    # whenever that district has no report for the selected commodity.
     attempts = []
-    if district_value:
-        names = [district_value]
-        if district_value == "Prayagraj":
-            names.append("Allahabad")
-        for district_name in names:
-            p = dict(base, state=state_value, district=district_name) if state_value else dict(base, district=district_name)
-            attempts.append((p, "district"))
     if state_value:
         attempts.append((dict(base, state=state_value), "state"))
-    attempts.append((dict(base), "india"))
+    else:
+        attempts.append((dict(base), "india"))
 
     headers = {"Accept": "application/json", "User-Agent": "Kisan-Saathi/1.1"}
     api_key = (os.getenv("MANDI_API_KEY") or os.getenv("INDIA_API_KEY") or os.getenv("API_KEY") or "").strip()
@@ -298,9 +295,8 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
                     last_payload["search_scope"] = scope
                     last_payload["report_date"] = query.get("date") or report_day.isoformat() if report_day else None
                     last_payload["search_note"] = (
-                        "जिले की रिपोर्ट मिली।" if scope == "district" else
-                        "जिले में रिपोर्ट नहीं मिली; राज्य की उपलब्ध मंडियाँ दिखाई गई हैं।" if scope == "state" else
-                        "स्थानीय रिपोर्ट नहीं मिली; पूरे भारत की उपलब्ध मंडियाँ दिखाई गई हैं।"
+                        "चुने गए राज्य के सभी जिलों की उपलब्ध मंडियाँ दिखाई गई हैं।" if scope == "state" else
+                        "पूरे भारत के सभी राज्यों और जिलों की उपलब्ध मंडियाँ दिखाई गई हैं।"
                     )
                     return last_payload
             # An explicitly selected date must never silently show another date.
