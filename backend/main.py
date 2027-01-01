@@ -198,7 +198,7 @@ def delete_history(record_id: int, user: User = Depends(current_user), db: Sessi
 
 @app.get("/api/mandi")
 async def mandi_prices(commodity: str, state: Optional[str] = None, district: Optional[str] = None, market: Optional[str] = None, date: Optional[str] = None, limit: int = 1000):
-    """Hindi-friendly Agmarknet proxy. Never invent prices; retry known legacy district names."""
+    """Agmarknet proxy: use real records only; when date is omitted, search the latest 30 days."""
     def clean(value):
         return (value or "").replace("\u200b", "").replace("\ufeff", "").strip()
 
@@ -208,19 +208,29 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
     if len(raw_commodity) > 100 or any(len(clean(v)) > 100 for v in (state, district, market)):
         raise HTTPException(400, "खोज का नाम बहुत लंबा है।")
     if date:
-        try: datetime.strptime(date, "%Y-%m-%d")
-        except ValueError: raise HTTPException(400, "तारीख YYYY-MM-DD प्रारूप में लिखें।")
+        try:
+            selected_day = datetime.strptime(date, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(400, "तारीख YYYY-MM-DD प्रारूप में लिखें।")
+        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        if selected_day > today:
+            raise HTTPException(400, "भविष्य की तारीख की मंडी रिपोर्ट उपलब्ध नहीं हो सकती।")
+        if (today - selected_day).days > 29:
+            raise HTTPException(400, "कृपया पिछले 30 दिनों के भीतर की तारीख चुनें।")
 
     commodity_aliases = {
         "धान": "Paddy(Dhan)(Common)", "dhan": "Paddy(Dhan)(Common)",
         "धान सामान्य": "Paddy(Dhan)(Common)", "धान (सामान्य)": "Paddy(Dhan)(Common)",
         "धान कॉमन": "Paddy(Dhan)(Common)", "paddy": "Paddy(Dhan)(Common)",
-        "गेहूं": "Wheat", "गेहूँ": "Wheat", "गेंहू": "Wheat",
-        "चावल": "Rice", "आलू": "Potato", "प्याज": "Onion",
-        "टमाटर": "Tomato", "मक्का": "Maize", "मकई": "Maize",
-        "चना": "Gram", "सरसों": "Mustard", "सोयाबीन": "Soyabean",
-        "कपास": "Cotton", "लहसुन": "Garlic", "बाजरा": "Bajra",
-        "ज्वार": "Jowar", "अरहर": "Tur/Arhar", "तुअर": "Tur/Arhar"
+        "गेहूं": "Wheat", "गेहूँ": "Wheat", "गेंहू": "Wheat", "gehu": "Wheat", "gehun": "Wheat",
+        "चावल": "Rice", "आलू": "Potato", "प्याज": "Onion", "टमाटर": "Tomato",
+        "मक्का": "Maize", "मकई": "Maize", "चना": "Gram", "सरसों": "Mustard",
+        "सोयाबीन": "Soyabean", "कपास": "Cotton", "लहसुन": "Garlic", "बाजरा": "Bajra",
+        "ज्वार": "Jowar", "अरहर": "Tur/Arhar", "तुअर": "Tur/Arhar",
+        "मूंगफली": "Groundnut", "मटर": "Peas", "मूंग": "Moong(Green Gram)",
+        "उड़द": "Urad", "मसूर": "Lentil", "जौ": "Barley", "तिल": "Sesamum",
+        "केला": "Banana", "सेब": "Apple", "अंगूर": "Grapes", "भिंडी": "Bhindi",
+        "बैंगन": "Brinjal", "फूलगोभी": "Cauliflower", "पत्ता गोभी": "Cabbage"
     }
     commodity = commodity_aliases.get(raw_commodity.casefold(), raw_commodity)
     state_value = clean(state)
@@ -234,47 +244,83 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
     district_value = district_aliases.get(district_value.casefold(), district_value)
 
     base = {"commodity": commodity, "limit": max(1, min(limit, 1000))}
-    if date: base["date"] = clean(date)
-    if market and clean(market): base["market"] = clean(market)
+    if market and clean(market):
+        base["market"] = clean(market)
 
-    # Agmarknet records may still carry the former district name Allahabad.
-    # If district-specific records are absent, retry the selected state before India-wide results.
     attempts = []
     if district_value:
-        for district_name in ([district_value, "Allahabad"] if district_value == "Prayagraj" else [district_value]):
+        names = [district_value]
+        if district_value == "Prayagraj":
+            names.append("Allahabad")
+        for district_name in names:
             p = dict(base, state=state_value, district=district_name) if state_value else dict(base, district=district_name)
             attempts.append((p, "district"))
     if state_value:
         attempts.append((dict(base, state=state_value), "state"))
     attempts.append((dict(base), "india"))
 
-    headers = {"Accept": "application/json", "User-Agent": "Kisan-Saathi/1.0"}
+    headers = {"Accept": "application/json", "User-Agent": "Kisan-Saathi/1.1"}
+    api_key = (os.getenv("MANDI_API_KEY") or os.getenv("INDIA_API_KEY") or os.getenv("API_KEY") or "").strip()
+    if api_key:
+        headers["Authorization"] = "Bearer " + api_key
+        headers["X-API-Key"] = api_key
+
     def fetch():
-        last_payload = None
-        for params, scope in attempts:
-            url = "https://api.dharun.dev/v1/mandi?" + urllib.parse.urlencode(params)
-            request = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(request, timeout=20) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-            rows = payload.get("data", []) if isinstance(payload, dict) else payload if isinstance(payload, list) else []
-            logger.info("Mandi lookup commodity=%s scope=%s rows=%s", commodity, scope, len(rows))
-            last_payload = payload
-            if rows:
-                if isinstance(payload, dict):
-                    payload["search_scope"] = scope
-                    payload["search_note"] = ("जिले की रिपोर्ट मिली।" if scope == "district" else
-                                              "जिले में रिपोर्ट नहीं मिली; उत्तर प्रदेश की उपलब्ध मंडियाँ दिखाई गई हैं।" if scope == "state" else
-                                              "चुने हुए जिले/राज्य में रिपोर्ट नहीं मिली; पूरे भारत की उपलब्ध मंडियाँ दिखाई गई हैं।")
-                return payload
-        return last_payload if last_payload is not None else {"data": [], "meta": {}}
+        last_payload = {"data": [], "meta": {}}
+        india_now = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        # A blank date means "latest available", not "today only".
+        # Search the latest endpoint first, then each of the preceding 29 days.
+        dates = [selected_day] if date else [None] + [india_now - timedelta(days=i) for i in range(1, 30)]
+        for report_day in dates:
+            for params, scope in attempts:
+                query = dict(params)
+                if report_day:
+                    query["date"] = report_day.isoformat()
+                url = "https://api.dharun.dev/v1/mandi?" + urllib.parse.urlencode(query)
+                request = urllib.request.Request(url, headers=headers)
+                try:
+                    with urllib.request.urlopen(request, timeout=18) as response:
+                        payload = json.loads(response.read().decode("utf-8"))
+                except urllib.error.HTTPError as exc:
+                    detail = ""
+                    try:
+                        detail = json.loads(exc.read().decode("utf-8")).get("error", {}).get("message", "")
+                    except Exception:
+                        pass
+                    logger.error("Mandi provider HTTP %s commodity=%s date=%s detail=%s", exc.code, commodity, query.get("date", "latest"), detail)
+                    if exc.code in (401, 403, 429, 503):
+                        raise
+                    continue
+                rows = payload.get("data", []) if isinstance(payload, dict) else payload if isinstance(payload, list) else []
+                logger.info("Mandi lookup commodity=%s date=%s scope=%s rows=%s", commodity, query.get("date", "latest"), scope, len(rows))
+                last_payload = payload if isinstance(payload, dict) else {"data": rows, "meta": {}}
+                if rows:
+                    last_payload["search_scope"] = scope
+                    last_payload["report_date"] = query.get("date") or report_day.isoformat() if report_day else None
+                    last_payload["search_note"] = (
+                        "जिले की रिपोर्ट मिली।" if scope == "district" else
+                        "जिले में रिपोर्ट नहीं मिली; राज्य की उपलब्ध मंडियाँ दिखाई गई हैं।" if scope == "state" else
+                        "स्थानीय रिपोर्ट नहीं मिली; पूरे भारत की उपलब्ध मंडियाँ दिखाई गई हैं।"
+                    )
+                    return last_payload
+            # An explicitly selected date must never silently show another date.
+            if date:
+                break
+        return last_payload
 
     try:
-        return await run_in_threadpool(fetch)
+        result = await run_in_threadpool(fetch)
+        if isinstance(result, dict) and result.get("error"):
+            raise HTTPException(502, result["error"].get("message", "मंडी डेटा सेवा में समस्या है।"))
+        return result
     except urllib.error.HTTPError as exc:
-        detail = "मंडी डेटा सेवा ने अनुरोध स्वीकार नहीं किया।"
-        try: detail = json.loads(exc.read().decode("utf-8")).get("error", {}).get("message", detail)
-        except Exception: pass
-        raise HTTPException(exc.code if 400 <= exc.code < 600 else 502, detail)
+        if exc.code in (401, 403):
+            raise HTTPException(502, "मंडी API की कुंजी स्वीकार नहीं हुई। Render में MANDI_API_KEY जाँचें।")
+        if exc.code == 429:
+            raise HTTPException(503, "मंडी API की सीमा पूरी हो गई है। थोड़ी देर बाद फिर कोशिश करें।")
+        if exc.code == 503:
+            raise HTTPException(503, "मंडी डेटा स्रोत अभी उपलब्ध नहीं है।")
+        raise HTTPException(502, "मंडी डेटा सेवा ने अनुरोध स्वीकार नहीं किया।")
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
         logger.exception("Mandi data provider unavailable")
         raise HTTPException(502, "अभी मंडी डेटा सेवा उपलब्ध नहीं है। थोड़ी देर बाद फिर कोशिश करें।")
