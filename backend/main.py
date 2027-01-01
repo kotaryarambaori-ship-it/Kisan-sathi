@@ -1,4 +1,4 @@
-import os, io, base64, hashlib, hmac, logging, threading
+import os, io, base64, hashlib, hmac, logging, threading, json, urllib.parse, urllib.request, urllib.error
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -195,4 +195,37 @@ def delete_history(record_id: int, user: User = Depends(current_user), db: Sessi
     return {"ok": True}
 
 
-app.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
+
+@app.get("/api/mandi")
+async def mandi_prices(commodity: str, state: Optional[str] = None, district: Optional[str] = None, market: Optional[str] = None, date: Optional[str] = None, limit: int = 1000):
+    """Proxy live Agmarknet mandi prices; optional API credentials stay server-side."""
+    commodity = commodity.strip()
+    if not commodity:
+        raise HTTPException(400, "फसल का नाम लिखें।")
+    if len(commodity) > 100 or any(len(v or "") > 100 for v in (state, district, market)):
+        raise HTTPException(400, "खोज का नाम बहुत लंबा है।")
+    if date:
+        try: datetime.strptime(date, "%Y-%m-%d")
+        except ValueError: raise HTTPException(400, "तारीख YYYY-MM-DD प्रारूप में लिखें।")
+    params = {"commodity": commodity, "limit": max(1, min(limit, 1000))}
+    for key, value in (("state", state), ("district", district), ("market", market), ("date", date)):
+        if value and value.strip(): params[key] = value.strip()
+    url = "https://api.dharun.dev/v1/mandi?" + urllib.parse.urlencode(params)
+    headers = {"Accept": "application/json", "User-Agent": "Kisan-Saathi/1.0"}
+    api_key = os.getenv("INDIA_API_KEY", "").strip()
+    if api_key: headers["Authorization"] = "Bearer " + api_key
+    request = urllib.request.Request(url, headers=headers)
+    try:
+        def fetch():
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return json.loads(response.read().decode("utf-8"))
+        return await run_in_threadpool(fetch)
+    except urllib.error.HTTPError as exc:
+        detail = "मंडी डेटा सेवा ने अनुरोध स्वीकार नहीं किया।"
+        try: detail = json.loads(exc.read().decode("utf-8")).get("error", {}).get("message", detail)
+        except Exception: pass
+        raise HTTPException(exc.code if 400 <= exc.code < 600 else 502, detail)
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        logger.exception("Mandi data provider unavailable")
+        raise HTTPException(502, "अभी मंडी डेटा सेवा उपलब्ध नहीं है। थोड़ी देर बाद फिर कोशिश करें।")
+\napp.mount("/", StaticFiles(directory="frontend", html=True), name="frontend")
