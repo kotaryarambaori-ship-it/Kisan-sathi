@@ -212,8 +212,6 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
         if value and value.strip(): params[key] = value.strip()
     url = "https://api.dharun.dev/v1/mandi?" + urllib.parse.urlencode(params)
     headers = {"Accept": "application/json", "User-Agent": "Kisan-Saathi/1.0"}
-    api_key = os.getenv("INDIA_API_KEY", "").strip()
-    if api_key: headers["Authorization"] = "Bearer " + api_key
     request = urllib.request.Request(url, headers=headers)
     try:
         def fetch():
