@@ -266,14 +266,15 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
     def fetch():
         last_payload = {"data": [], "meta": {}}
         india_now = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
-        # A blank date means "latest available", not "today only".
-        # Search the latest endpoint first, then each of the preceding 29 days.
-        dates = [selected_day] if date else [None] + [india_now - timedelta(days=i) for i in range(1, 30)]
+        # A selected date is exact. Without a date, collect the newest and
+        # previous available report days so the UI can show both separately.
+        dates = [selected_day] if date else [india_now - timedelta(days=i) for i in range(30)]
+        combined_rows = []
+        found_days = []
         for report_day in dates:
+            day_rows = []
             for params, scope in attempts:
-                query = dict(params)
-                if report_day:
-                    query["date"] = report_day.isoformat()
+                query = dict(params, date=report_day.isoformat())
                 url = "https://api.dharun.dev/v1/mandi?" + urllib.parse.urlencode(query)
                 request = urllib.request.Request(url, headers=headers)
                 try:
@@ -285,25 +286,37 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
                         detail = json.loads(exc.read().decode("utf-8")).get("error", {}).get("message", "")
                     except Exception:
                         pass
-                    logger.error("Mandi provider HTTP %s commodity=%s date=%s detail=%s", exc.code, commodity, query.get("date", "latest"), detail)
+                    logger.error("Mandi provider HTTP %s commodity=%s date=%s detail=%s", exc.code, commodity, query.get("date"), detail)
                     if exc.code in (401, 403, 429, 503):
                         raise
                     continue
                 rows = payload.get("data", []) if isinstance(payload, dict) else payload if isinstance(payload, list) else []
-                logger.info("Mandi lookup commodity=%s date=%s scope=%s rows=%s", commodity, query.get("date", "latest"), scope, len(rows))
+                logger.info("Mandi lookup commodity=%s date=%s scope=%s rows=%s", commodity, query.get("date"), scope, len(rows))
                 last_payload = payload if isinstance(payload, dict) else {"data": rows, "meta": {}}
                 if rows:
-                    last_payload["search_scope"] = scope
-                    last_payload["report_date"] = query.get("date") or report_day.isoformat() if report_day else None
-                    last_payload["search_note"] = (
-                        "केवल चुने गए जिले की उपलब्ध मंडियाँ दिखाई गई हैं।" if scope == "district" else
-                        "चुने गए राज्य के सभी जिलों की उपलब्ध मंडियाँ दिखाई गई हैं।" if scope == "state" else
-                        "पूरे भारत के सभी राज्यों और जिलों की उपलब्ध मंडियाँ दिखाई गई हैं।"
-                    )
-                    return last_payload
-            # An explicitly selected date must never silently show another date.
+                    day_rows = rows
+                    break
+            if day_rows:
+                found_days.append(report_day.isoformat())
+                for row in day_rows:
+                    item = dict(row)
+                    if not any(item.get(k) not in (None, "") for k in ("arrival_date", "date", "report_date")):
+                        item["report_date"] = report_day.isoformat()
+                    combined_rows.append(item)
+                if date or len(found_days) >= 2:
+                    break
             if date:
                 break
+        if combined_rows:
+            last_payload["data"] = combined_rows
+            last_payload["search_scope"] = attempts[0][1]
+            last_payload["report_date"] = found_days[0]
+            last_payload["report_dates"] = found_days
+            last_payload["search_note"] = (
+                "केवल चुने गए जिले की उपलब्ध मंडियाँ दिखाई गई हैं।" if attempts[0][1] == "district" else
+                "चुने गए राज्य के सभी जिलों की उपलब्ध मंडियाँ दिखाई गई हैं।" if attempts[0][1] == "state" else
+                "पूरे भारत के सभी राज्यों और जिलों की उपलब्ध मंडियाँ दिखाई गई हैं।"
+            )
         return last_payload
 
     try:
