@@ -63,18 +63,17 @@ $('mandiSearch').onclick=async()=>{
   const cell=v=>esc(String(v??'—'));
   const datedRows=rows.map(r=>({row:r,info:mandiDateInfo(priceValue(r,'arrival_date','date','report_date'))}));
   const uniqueDates=[...new Map(datedRows.filter(x=>x.info).map(x=>[x.info.iso,x.info])).values()].sort((a,b)=>b.iso.localeCompare(a.iso));
-  const responseDate=mandiDateInfo(d.report_date);
-  if(!uniqueDates.length&&responseDate)uniqueDates.push(responseDate);
   const todayIso=mandiTodayIso();
-  let dateHeading='रिपोर्ट की तारीख उपलब्ध नहीं';
-  if(uniqueDates.length===1){
-   const info=uniqueDates[0];
-   dateHeading=(info.iso===todayIso?'🟢 आज का भाव':'🕘 पुरानी उपलब्ध रिपोर्ट')+' — '+info.display;
-  }else if(uniqueDates.length>1){
-   dateHeading='अलग-अलग तारीखों की रिपोर्ट: '+uniqueDates.map(x=>x.display+(x.iso===todayIso?' (आज)':'')).join(', ');
-  }
-  const dateBanner='<div class="panel" style="margin:12px 0;padding:12px 16px"><b>'+dateHeading+'</b><small style="display:block;margin-top:5px">हर मंडी के सामने उसकी अपनी रिपोर्ट की तारीख दी गई है। आज की तारीख न होने पर पुरानी रिपोर्ट को आज का भाव नहीं माना जाएगा।</small></div>';
-  $('mandiResults').innerHTML=dateBanner+'<div class="mandi-table-wrap"><table class="mandi-table"><thead><tr><th>राज्य / जिला</th><th>मंडी</th><th>फसल / किस्म</th><th>रिपोर्ट की तारीख</th><th>न्यूनतम ₹/क्विंटल</th><th>अधिकतम ₹/क्विंटल</th><th>मॉडल ₹/क्विंटल</th></tr></thead><tbody>'+datedRows.map(({row:r,info})=>{const dateText=info?info.display:'तारीख उपलब्ध नहीं';const dateTag=info?(info.iso===todayIso?'आज की रिपोर्ट':'पुरानी रिपोर्ट'):'';return '<tr><td>'+cell(priceValue(r,'state'))+'<small>'+cell(priceValue(r,'district'))+'</small></td><td>'+cell(priceValue(r,'market'))+'</td><td>'+cell(priceValue(r,'commodity'))+'<small>'+cell(priceValue(r,'variety'))+'</small></td><td><b>'+dateText+'</b><small>'+dateTag+'</small></td><td>₹'+cell(priceValue(r,'min_price','minPrice'))+'</td><td>₹'+cell(priceValue(r,'max_price','maxPrice'))+'</td><td><b>₹'+cell(priceValue(r,'modal_price','modalPrice'))+'</b></td></tr>'}).join('')+'</tbody></table></div><small class="mandi-unit">स्रोत: Agmarknet / data.gov.in के माध्यम से India API। ये रिपोर्टेड थोक भाव हैं, खुदरा भाव नहीं।</small>';
+  const dateGroups=uniqueDates.map((info,index)=>({info,label:index===0?'नया / नवीनतम भाव':'पुराना भाव',rows:datedRows.filter(x=>x.info&&x.info.iso===info.iso)}));
+  const makeTable=items=>'<div class="mandi-table-wrap"><table class="mandi-table"><thead><tr><th>राज्य / जिला</th><th>मंडी</th><th>फसल / किस्म</th><th>रिपोर्ट की तारीख</th><th>न्यूनतम ₹/क्विंटल</th><th>अधिकतम ₹/क्विंटल</th><th>मॉडल ₹/क्विंटल</th></tr></thead><tbody>'+items.map(({row:r,info})=>'<tr><td>'+cell(priceValue(r,'state'))+'<small>'+cell(priceValue(r,'district'))+'</small></td><td>'+cell(priceValue(r,'market'))+'</td><td>'+cell(priceValue(r,'commodity'))+'<small>'+cell(priceValue(r,'variety'))+'</small></td><td><b>'+(info?info.display:'तारीख उपलब्ध नहीं')+'</b></td><td>₹'+cell(priceValue(r,'min_price','minPrice'))+'</td><td>₹'+cell(priceValue(r,'max_price','maxPrice'))+'</td><td><b>₹'+cell(priceValue(r,'modal_price','modalPrice'))+'</b></td></tr>').join('')+'</tbody></table></div>';
+  let sections='';
+  dateGroups.forEach(group=>{
+   const tag=group.info.iso===todayIso?'आज जारी':'उपलब्ध रिपोर्ट';
+   sections+='<section class="panel" style="margin:12px 0;padding:12px 16px"><h3 style="margin:0 0 8px">'+group.label+' — '+group.info.display+'</h3><small>'+tag+' · '+group.rows.length+' मंडी रिकॉर्ड</small>'+makeTable(group.rows)+'</section>';
+  });
+  const undated=datedRows.filter(x=>!x.info);
+  if(undated.length)sections+='<section class="panel" style="margin:12px 0;padding:12px 16px"><h3>तारीख उपलब्ध नहीं</h3>'+makeTable(undated)+'</section>';
+  $('mandiResults').innerHTML=sections+'<small class="mandi-unit">स्रोत: Agmarknet / data.gov.in के माध्यम से India API। नया और पुराना भाव अलग-अलग रिपोर्ट तारीख के अनुसार दिखाया गया है। ये रिपोर्टेड थोक भाव हैं, खुदरा भाव नहीं।</small>';
  }catch(e){$('mandiMsg').textContent=e.message;$('mandiResults').innerHTML='<p class="warning">अभी असली मंडी डेटा नहीं मिल पाया। कोई अनुमानित कीमत नहीं दिखाई गई है। थोड़ी देर बाद फिर कोशिश करें।</p>'}
  finally{$('mandiSearch').disabled=false}
 };
