@@ -219,9 +219,9 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
             raise HTTPException(400, "कृपया पिछले 30 दिनों के भीतर की तारीख चुनें।")
 
     commodity_aliases = {
-        "धान": "Paddy(Dhan)(Common)", "dhan": "Paddy(Dhan)(Common)",
-        "धान सामान्य": "Paddy(Dhan)(Common)", "धान (सामान्य)": "Paddy(Dhan)(Common)",
-        "धान कॉमन": "Paddy(Dhan)(Common)", "paddy": "Paddy(Dhan)(Common)",
+        "धान": "Paddy(Common)", "dhan": "Paddy(Common)",
+        "धान सामान्य": "Paddy(Common)", "धान (सामान्य)": "Paddy(Common)",
+        "धान कॉमन": "Paddy(Common)", "paddy": "Paddy(Common)",
         "गेहूं": "Wheat", "गेहूँ": "Wheat", "गेंहू": "Wheat", "gehu": "Wheat", "gehun": "Wheat",
         "चावल": "Rice", "आलू": "Potato", "प्याज": "Onion", "टमाटर": "Tomato",
         "मक्का": "Maize", "मकई": "Maize", "चना": "Gram", "सरसों": "Mustard",
