@@ -14,6 +14,9 @@ function esc(s){return String(s).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;'
 async function loadReports(){const box=$('reports');box.textContent='लोड हो रहा है…';try{let rows=await api('/api/history');if(!rows.length){box.textContent='अभी कोई रिपोर्ट नहीं है।';return}box.innerHTML=rows.map(r=>'<div class="report"><div><b>'+esc(r.label)+'</b><small>'+new Date(r.created_at).toLocaleString('hi-IN')+' · '+r.confidence+'%</small></div><button class="delete" data-id="'+r.id+'">हटाएँ</button></div>').join('');box.querySelectorAll('[data-id]').forEach(b=>b.onclick=async()=>{if(confirm('यह रिपोर्ट हटाएँ?')){await api('/api/history/'+b.dataset.id,{method:'DELETE'});loadReports()}})}catch(e){box.textContent=e.message}}
 (async()=>{if(!token)return;try{enter(await api('/api/me'))}catch(e){exit()}})();
 
+let confirmedMandiDate='';
+$('mandiDate').addEventListener('change',()=>{confirmedMandiDate='';$('mandiDateMsg').textContent='नई तारीख चुनी गई है। लागू करने के लिए तारीख OK करें।'});
+$('mandiDateApply').onclick=()=>{confirmedMandiDate=$('mandiDate').value;$('mandiDateMsg').textContent=confirmedMandiDate?'चुनी गई तारीख '+confirmedMandiDate+' लागू हो गई। अब मंडी भाव खोजें।':'कोई तारीख नहीं चुनी गई। खोज में नवीनतम उपलब्ध रिपोर्ट आएगी।'};
 function priceValue(row,...keys){for(const k of keys){if(row[k]!==undefined&&row[k]!==null&&row[k]!=="")return row[k]}return "—"}
 // Load the complete India state/district list locally; no extra API key is needed.
 (async()=>{
@@ -35,6 +38,7 @@ function priceValue(row,...keys){for(const k of keys){if(row[k]!==undefined&&row
 
 $('mandiSearch').onclick=async()=>{
  const typedCommodity=$('commodity').value.trim();const aliases={'गेहूँ':'Wheat','गेहू':'Wheat','गेंहू':'Wheat','गेहूं':'Wheat','gehu':'Wheat','gehun':'Wheat','धान':'Paddy(Common)','dhan':'Paddy(Common)','चावल':'Rice','chawal':'Rice','rice':'Rice','मक्का':'Maize','मकई':'Maize','makka':'Maize','बाजरा':'Bajra','bajra':'Bajra','ज्वार':'Jowar','jowar':'Jowar','चना':'Gram','chana':'Gram','सरसों':'Mustard','sarson':'Mustard','प्याज':'Onion','pyaj':'Onion','pyaaj':'Onion','आलू':'Potato','aloo':'Potato','टमाटर':'Tomato','tamatar':'Tomato','लहसुन':'Garlic','lahsun':'Garlic','सोयाबीन':'Soyabean','soyabean':'Soyabean','कपास':'Cotton','kapas':'Cotton','मूंगफली':'Groundnut','moongfali':'Groundnut','अरहर':'Tur/Arhar','arhar':'Tur/Arhar','तुअर':'Tur/Arhar'};const commodity=aliases[typedCommodity.toLowerCase()]||typedCommodity;const state=$('mandiState').value,district=$('mandiDistrict').value,selectedDate=$('mandiDate').value;
+ if(selectedDate && confirmedMandiDate!==selectedDate){$('mandiMsg').textContent='पहले चुनी हुई तारीख के सामने तारीख OK करें।';$('mandiResults').innerHTML='';return;}
  if(!commodity){$('mandiMsg').textContent='पहले फसल का नाम लिखें।';$('mandiResults').innerHTML='';return}
  $('mandiSearch').disabled=true;$('mandiMsg').textContent='सरकारी Agmarknet डेटा खोजा जा रहा है…';$('mandiResults').innerHTML='';
  const qs=new URLSearchParams({commodity,limit:'1000'});if(state)qs.set('state',state);if(district)qs.set('district',district);if(selectedDate)qs.set('date',selectedDate);
