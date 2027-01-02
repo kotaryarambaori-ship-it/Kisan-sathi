@@ -18,6 +18,20 @@ let confirmedMandiDate='';
 $('mandiDate').addEventListener('change',()=>{confirmedMandiDate='';$('mandiDateMsg').textContent='नई तारीख चुनी गई है। लागू करने के लिए तारीख OK करें।'});
 $('mandiDateApply').onclick=()=>{confirmedMandiDate=$('mandiDate').value;$('mandiDateMsg').textContent=confirmedMandiDate?'चुनी गई तारीख '+confirmedMandiDate+' लागू हो गई। अब मंडी भाव खोजें।':'कोई तारीख नहीं चुनी गई। खोज में नवीनतम उपलब्ध रिपोर्ट आएगी।'};
 function priceValue(row,...keys){for(const k of keys){if(row[k]!==undefined&&row[k]!==null&&row[k]!=="")return row[k]}return "—"}
+function mandiDateInfo(value){
+ if(value===undefined||value===null||value==='')return null;
+ const s=String(value).trim();
+ let m=s.match(/^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})/);
+ if(m)return {iso:m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0'),display:m[3].padStart(2,'0')+'/'+m[2].padStart(2,'0')+'/'+m[1]};
+ m=s.match(/^(\\d{1,2})[-/](\\d{1,2})[-/](\\d{4})/);
+ if(m)return {iso:m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0'),display:m[1].padStart(2,'0')+'/'+m[2].padStart(2,'0')+'/'+m[3]};
+ return null;
+}
+function mandiTodayIso(){
+ const p=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+ const v=Object.fromEntries(p.map(x=>[x.type,x.value]));
+ return v.year+'-'+v.month+'-'+v.day;
+}
 // Load the complete India state/district list locally; no extra API key is needed.
 (async()=>{
  try{
@@ -47,7 +61,20 @@ $('mandiSearch').onclick=async()=>{
   if(!rows.length){$('mandiMsg').textContent='इस फसल की नवीनतम उपलब्ध मंडी रिपोर्ट नहीं मिली।';$('mandiResults').innerHTML='<p class="warning">API में इस फसल का रिकॉर्ड नहीं मिला। कोई अनुमानित भाव नहीं दिखाया गया है। फसल का नाम जाँचें या बाद में फिर कोशिश करें।</p>';return}
   $('mandiMsg').textContent=rows.length+' मंडी रिकॉर्ड मिले।'+(d.search_note?' '+d.search_note:'');
   const cell=v=>esc(String(v??'—'));
-  $('mandiResults').innerHTML='<div class="mandi-table-wrap"><table class="mandi-table"><thead><tr><th>राज्य / जिला</th><th>मंडी</th><th>फसल / किस्म</th><th>तारीख</th><th>न्यूनतम ₹/क्विंटल</th><th>अधिकतम ₹/क्विंटल</th><th>मॉडल ₹/क्विंटल</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+cell(priceValue(r,'state'))+'<small>'+cell(priceValue(r,'district'))+'</small></td><td>'+cell(priceValue(r,'market'))+'</td><td>'+cell(priceValue(r,'commodity'))+'<small>'+cell(priceValue(r,'variety'))+'</small></td><td>'+cell(priceValue(r,'arrival_date','date'))+'</td><td>₹'+cell(priceValue(r,'min_price','minPrice'))+'</td><td>₹'+cell(priceValue(r,'max_price','maxPrice'))+'</td><td><b>₹'+cell(priceValue(r,'modal_price','modalPrice'))+'</b></td></tr>').join('')+'</tbody></table></div><small class="mandi-unit">स्रोत: Agmarknet / data.gov.in के माध्यम से India API। ये रिपोर्टेड थोक भाव हैं, खुदरा भाव नहीं।</small>';
+  const datedRows=rows.map(r=>({row:r,info:mandiDateInfo(priceValue(r,'arrival_date','date','report_date'))}));
+  const uniqueDates=[...new Map(datedRows.filter(x=>x.info).map(x=>[x.info.iso,x.info])).values()].sort((a,b)=>b.iso.localeCompare(a.iso));
+  const responseDate=mandiDateInfo(d.report_date);
+  if(!uniqueDates.length&&responseDate)uniqueDates.push(responseDate);
+  const todayIso=mandiTodayIso();
+  let dateHeading='रिपोर्ट की तारीख उपलब्ध नहीं';
+  if(uniqueDates.length===1){
+   const info=uniqueDates[0];
+   dateHeading=(info.iso===todayIso?'🟢 आज का भाव':'🕘 पुरानी उपलब्ध रिपोर्ट')+' — '+info.display;
+  }else if(uniqueDates.length>1){
+   dateHeading='अलग-अलग तारीखों की रिपोर्ट: '+uniqueDates.map(x=>x.display+(x.iso===todayIso?' (आज)':'')).join(', ');
+  }
+  const dateBanner='<div class="panel" style="margin:12px 0;padding:12px 16px"><b>'+dateHeading+'</b><small style="display:block;margin-top:5px">हर मंडी के सामने उसकी अपनी रिपोर्ट की तारीख दी गई है। आज की तारीख न होने पर पुरानी रिपोर्ट को आज का भाव नहीं माना जाएगा।</small></div>';
+  $('mandiResults').innerHTML=dateBanner+'<div class="mandi-table-wrap"><table class="mandi-table"><thead><tr><th>राज्य / जिला</th><th>मंडी</th><th>फसल / किस्म</th><th>रिपोर्ट की तारीख</th><th>न्यूनतम ₹/क्विंटल</th><th>अधिकतम ₹/क्विंटल</th><th>मॉडल ₹/क्विंटल</th></tr></thead><tbody>'+datedRows.map(({row:r,info})=>{const dateText=info?info.display:'तारीख उपलब्ध नहीं';const dateTag=info?(info.iso===todayIso?'आज की रिपोर्ट':'पुरानी रिपोर्ट'):'';return '<tr><td>'+cell(priceValue(r,'state'))+'<small>'+cell(priceValue(r,'district'))+'</small></td><td>'+cell(priceValue(r,'market'))+'</td><td>'+cell(priceValue(r,'commodity'))+'<small>'+cell(priceValue(r,'variety'))+'</small></td><td><b>'+dateText+'</b><small>'+dateTag+'</small></td><td>₹'+cell(priceValue(r,'min_price','minPrice'))+'</td><td>₹'+cell(priceValue(r,'max_price','maxPrice'))+'</td><td><b>₹'+cell(priceValue(r,'modal_price','modalPrice'))+'</b></td></tr>'}).join('')+'</tbody></table></div><small class="mandi-unit">स्रोत: Agmarknet / data.gov.in के माध्यम से India API। ये रिपोर्टेड थोक भाव हैं, खुदरा भाव नहीं।</small>';
  }catch(e){$('mandiMsg').textContent=e.message;$('mandiResults').innerHTML='<p class="warning">अभी असली मंडी डेटा नहीं मिल पाया। कोई अनुमानित कीमत नहीं दिखाई गई है। थोड़ी देर बाद फिर कोशिश करें।</p>'}
  finally{$('mandiSearch').disabled=false}
 };
