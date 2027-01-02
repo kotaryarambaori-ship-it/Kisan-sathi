@@ -268,7 +268,7 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
         india_now = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
         # A selected date is exact. Without a date, collect the newest and
         # previous available report days so the UI can show both separately.
-        dates = [selected_day] if date else [india_now - timedelta(days=i) for i in range(30)]
+        dates = ([selected_day - timedelta(days=i) for i in range((selected_day - (india_now - timedelta(days=29))).days + 1)] if date else [india_now - timedelta(days=i) for i in range(30)])
         combined_rows = []
         found_days = []
         for report_day in dates:
@@ -303,10 +303,8 @@ async def mandi_prices(commodity: str, state: Optional[str] = None, district: Op
                     if not any(item.get(k) not in (None, "") for k in ("arrival_date", "date", "report_date")):
                         item["report_date"] = report_day.isoformat()
                     combined_rows.append(item)
-                if date or len(found_days) >= 2:
+                if len(found_days) >= 2:
                     break
-            if date:
-                break
         if combined_rows:
             last_payload["data"] = combined_rows
             last_payload["search_scope"] = attempts[0][1]
